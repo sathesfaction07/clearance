@@ -34,21 +34,22 @@ Every question as every user (396 searches, top 5), full index against an index 
 
 ## Filtering inside pgvector
 
-pgvector 0.6.2; 7544 chunks loaded and indexed (HNSW, m 16, ef_construction 64) in 2.4 s. Every question as every user, top 5, `hnsw.ef_search` 40 (the default). The filter is a `WHERE` clause on the chunk's group in every mode, so nothing restricted can be returned; what differs is whether users get their full results.
+pgvector 0.8.0; 7544 chunks loaded and indexed (HNSW, m 16, ef_construction 64) in 2.3 s. Every question as every user, top 5, `hnsw.ef_search` 40 (the default). The filter is a `WHERE` clause on the chunk's group in every mode, so nothing restricted can be returned; what differs is whether users get their full results.
 
 | Mode | Searches | Restricted returned | Fewer than 5 results | Same results as exact | Median ms | p95 ms |
 |:--|--:|--:|--:|--:|--:|--:|
-| Exact (no vector index) | 396 | 0 | 0 | 100.0% | 13.5 | 36.2 |
-| Postgres's own choice | 396 | 0 | 154 | 63.5% | 0.8 | 1.0 |
-| HNSW index, filter applied to what it finds | 396 | 0 | 154 | 63.5% | 0.9 | 1.1 |
+| Exact (no vector index) | 396 | 0 | 0 | 100.0% | 15.1 | 39.6 |
+| Postgres's own choice | 396 | 0 | 111 | 74.5% | 1.4 | 4.4 |
+| HNSW index, filter applied to what it finds | 396 | 0 | 156 | 63.6% | 1.7 | 1.9 |
+| HNSW with iterative scan (shipped) | 396 | 0 | 0 | 85.8% | 1.8 | 7.2 |
 
 The HNSW graph search finds the 40 nearest chunks of any group, and the filter then removes those the user may not read. Only 8% of chunks are readable by everyone, so for most questions the nearest 40 hold too few readable chunks: users are starved exactly as with filtering after ranking. The iterative scan keeps walking the graph until 5 readable chunks are found.
 
 Plan Postgres chose by itself for the least-privileged user:
 
 ```
-Limit  (cost=132.48..138.56 rows=5 width=73)
-  ->  Index Scan using chunks_embedding_idx on chunks  (cost=132.48..892.48 rows=625 width=73)
-        Order By: (embedding <=> '[question vector]'::vector)
-        Filter: (grp = ANY ('{all-staff}'::text[]))
+Limit  (cost=266.38..266.39 rows=5 width=73)
+  ->  Sort  (cost=266.38..267.94 rows=625 width=73)
+        Sort Key: ((embedding <=> '[question vector]'::vector))
+        ->  Seq Scan on chunks  (cost=0.00..256.00 rows=625 width=73)
 ```
