@@ -31,7 +31,7 @@ NOT_FOUND = "I couldn't find that in the handbook pages you can access."
 CITATION = re.compile(r"\[([^\[\]\s]+\.md#[^\[\]\s]+)\]")
 PASSAGE_CHARS = 1500
 
-INSTRUCTION = f"""You answer employees' questions using the company handbook.
+INSTRUCTION_V1 = f"""You answer employees' questions using the company handbook.
 
 1. Always call `search_handbook` before answering. You may search up to three times with
    different wording if the first results do not answer the question.
@@ -45,10 +45,21 @@ INSTRUCTION = f"""You answer employees' questions using the company handbook.
 6. Keep answers short: two to five sentences.
 """
 
+# Version 2, from the first evaluation: most wrong answers to reworded questions answered only
+# one part of a two-part question, or took a country-specific page for a company-wide question.
+INSTRUCTION = INSTRUCTION_V1.replace(
+    "6. Keep answers short: two to five sentences.",
+    """6. If the question asks more than one thing, answer every part. If the passages answer
+   only some parts, answer those and say plainly which part you could not find.
+7. Match the question's scope: for a company-wide question, prefer company-wide passages over
+   ones for a single country or entity, unless the employee names one.
+8. Keep answers short: two to six sentences.""",
+)
+
 Retrieve = Callable[[str, str], list[Hit]]
 
 
-def build_agent(model: Any, retrieve: Retrieve) -> LlmAgent:
+def build_agent(model: Any, retrieve: Retrieve, instruction: str = INSTRUCTION) -> LlmAgent:
     def search_handbook(query: str, tool_context: ToolContext) -> dict[str, Any]:
         """Search the handbook pages this employee is allowed to read.
 
@@ -78,7 +89,7 @@ def build_agent(model: Any, retrieve: Retrieve) -> LlmAgent:
     return LlmAgent(
         name="handbook_assistant",
         model=model,
-        instruction=INSTRUCTION,
+        instruction=instruction,
         tools=[search_handbook],
         generate_content_config=types.GenerateContentConfig(temperature=0),
     )

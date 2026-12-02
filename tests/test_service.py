@@ -138,3 +138,11 @@ def test_probe_cli_exit_code(server, capsys, tmp_path):
     args = ["--url", server, "--access", str(FIXTURE / "access.yaml")]
     assert probe.main([*args, "--questions", str(questions)]) == 0
     assert '"leaked_results": 0' in capsys.readouterr().out
+
+
+def test_probe_under_concurrent_load_still_finds_no_leak(server):
+    access = Access.load(FIXTURE / "access.yaml")
+    r = probe.probe(server, access, QUESTIONS, USER, concurrency=8)
+    assert r["failed"] == 0 and r["leaked_results"] == 0 and r["results"] > 0
+    assert r["searches"] == len(access.user_groups) * len(QUESTIONS)
+    assert r["concurrency"] == 8 and r["per_second"] > 0 and r["ms_p95"] >= r["ms_p50"]

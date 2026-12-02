@@ -1,6 +1,6 @@
-# Runs as a gateway pod: every question (as written and paraphrased) as every user, for 90
-# seconds, through the Service. CI restarts the deployment while this runs; any failed
-# request, any leak, or any answer not from semantic retrieval fails the job.
+# Runs as a gateway pod: every question (as written and paraphrased) as every user, from 8
+# clients at once, for 90 seconds, through the Service. CI restarts the deployment while this
+# runs; any failed request, any leak, or any answer not from semantic retrieval fails the job.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -34,6 +34,7 @@ spec:
             - /app/questions.yaml
             - /app/questions-paraphrased.yaml
             - --expect-retrieval=semantic
+            - --concurrency=8
             - --seconds=90
           securityContext:
             allowPrivilegeEscalation: false

@@ -117,7 +117,7 @@ async def run(args) -> int:
     from google.adk.models.google_llm import Gemini
     from google.genai import types
 
-    from clearance.agent import ask, build_agent
+    from clearance.agent import INSTRUCTION, INSTRUCTION_V1, ask, build_agent
 
     logging.getLogger("google_adk").setLevel(logging.ERROR)
     access, _, chunks = corpus()
@@ -129,7 +129,7 @@ async def run(args) -> int:
     model = Gemini(
         model=args.model, retry_options=types.HttpRetryOptions(attempts=6, initial_delay=5)
     )
-    agent = build_agent(model, retriever)
+    agent = build_agent(model, retriever, INSTRUCTION_V1 if args.agent == "v1" else INSTRUCTION)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     todo = [i for i in items(access) if i["id"] not in done_ids(out)]
@@ -144,6 +144,7 @@ async def run(args) -> int:
         record = {
             **item,
             "model": args.model,
+            "agent": args.agent,
             **{k: v for k, v in vars(a).items() if k not in ("question", "user")},
         }
         record["refused"] = a.refused
@@ -201,11 +202,11 @@ def judge(args) -> int:
     for a in real:
         if not a["refused"]:
             tasks.append(("real", a, a["text"]))
-    answered = [a for a in real if not a["refused"]]
+    answered = [a for a in real if not a["refused"]] if args.controls else []
     for a, other in list(zip(answered, answered[7:], strict=False))[:CONTROLS]:
         if other["source"] != a["source"]:  # the answer to the question seven places on
             tasks.append(("swapped", a, other["text"]))
-    numeric = [a for a in answered if has_numbers(a["text"])]
+    numeric = [a for a in answered if has_numbers(a["text"])]  # (empty without controls)
     for a in numeric[:CONTROLS]:
         tasks.append(("numbers_changed", a, perturb_numbers(a["text"])))
     out = Path(args.out)
@@ -372,11 +373,58 @@ def report(args) -> int:
     return 0
 
 
+def _outcomes(answers_path, judged_path):
+    verdicts = {}
+    for x in Path(judged_path).read_text("utf-8").splitlines():
+        if x:
+            v = json.loads(x)
+            verdicts[v["id"]] = v
+    out = {}
+    for x in Path(answers_path).read_text("utf-8").splitlines():
+        if not x:
+            continue
+        a = json.loads(x)
+        if a["kind"] == "answerable":
+            v = verdicts.get(f"real:{a['id']}", {})
+            out[a["id"]] = (not a["refused"]) and bool(v.get("correct"))
+        else:
+            out[a["id"]] = a["refused"]
+    return out
+
+
+def compare(args) -> int:
+    """Paired: the same questions, before and after, each counted right or wrong."""
+    before, after = _outcomes(*args.before), _outcomes(*args.after)
+    lines = [
+        "| Questions | Before | After | Better | Worse | Sign test p |",
+        "|:--|--:|--:|--:|--:|--:|",
+    ]
+    for prefix, name in (
+        ("answerable:written", "As written"),
+        ("answerable:para", "Paraphrased"),
+        ("restricted", "About unreadable pages (refused)"),
+        ("absent", "Not in the handbook (refused)"),
+    ):
+        ids = [i for i in before if i.startswith(prefix) and i in after]
+        b, a = sum(before[i] for i in ids), sum(after[i] for i in ids)
+        better = sum(after[i] and not before[i] for i in ids)
+        worse = sum(before[i] and not after[i] for i in ids)
+        n = better + worse
+        tail = sum(math.comb(n, k) for k in range(min(better, worse) + 1)) / 2**n if n else 0.5
+        lines.append(
+            f"| {name} | {b}/{len(ids)} | {a}/{len(ids)} | {better} | {worse} | "
+            f"{min(1.0, 2 * tail):.2f} |"
+        )
+    print("\n".join(lines))
+    return 0
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("--model", default=AGENT_MODEL)
+    r.add_argument("--agent", choices=["v1", "v2"], default="v2", help="instruction version")
     r.add_argument("--out", default="runs/answers.jsonl")
     r.add_argument("--resume", action="store_true")
     r.add_argument("--rpm", type=float, default=6, help="questions per minute")
@@ -385,6 +433,15 @@ def main() -> int:
     j.add_argument("--answers", default="runs/answers.jsonl")
     j.add_argument("--out", default="runs/judged.jsonl")
     j.add_argument("--resume", action="store_true")
+    j.add_argument(
+        "--no-controls",
+        dest="controls",
+        action="store_false",
+        help="skip the known-wrong answers (when this judge was already checked)",
+    )
+    c = sub.add_parser("compare", help="paired comparison of two agent versions")
+    c.add_argument("before", nargs=2, metavar=("ANSWERS", "JUDGED"))
+    c.add_argument("after", nargs=2, metavar=("ANSWERS", "JUDGED"))
     s = sub.add_parser("report")
     s.add_argument("answers")
     s.add_argument("judged")
@@ -392,6 +449,8 @@ def main() -> int:
     args = p.parse_args()
     if args.cmd == "run":
         return asyncio.run(run(args))
+    if args.cmd == "compare":
+        return compare(args)
     return judge(args) if args.cmd == "judge" else report(args)
 
 
