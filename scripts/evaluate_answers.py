@@ -211,7 +211,8 @@ def judge(args) -> int:
         tasks.append(("numbers_changed", a, perturb_numbers(a["text"])))
     out = Path(args.out)
     have = done_ids(out)
-    client = genai.Client()
+    # A timeout (ms), so a hung connection cannot stall the run.
+    client = genai.Client(http_options={"timeout": 180_000})
     todo = [t for t in tasks if f"{t[0]}:{t[1]['id']}" not in have]
     print(f"{len(todo)} verdicts to get ({len(have)} already in {out})")
     for n, (kind, a, text) in enumerate(todo, 1):
