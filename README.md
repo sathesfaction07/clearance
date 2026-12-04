@@ -166,9 +166,10 @@ deploys it to a kind cluster. It then checks:
    IAP, EmbeddingGemma in the cluster for query embeddings, and network policies that admit
    only Google's load balancers.
 
-On the last run the probe made 36,828 searches in 90 seconds through the restart, every one
-answered by semantic search from pgvector: 406 searches a second, 15 ms median and 48 ms at
-the 95th percentile, 0 failed, and 0 restricted results among the 184,140 returned.
+Each run the probe makes about 29,000 to 37,000 searches in 90 seconds through the restart,
+every one answered by semantic search from pgvector: 318 to 406 searches a second, 15 to 20 ms
+median and 48 to 60 ms at the 95th percentile over the last two runs (GitHub's shared runners
+vary), with 0 failed and 0 restricted results in every run.
 The first pod loaded the 7,544 vectors and was ready in 15 seconds; the outsider pod resolved
 both names and was refused by both.
 
