@@ -47,7 +47,10 @@ INSTRUCTION_V1 = f"""You answer employees' questions using the company handbook.
 
 # Version 2, from the first evaluation: most wrong answers to reworded questions answered only
 # one part of a two-part question, or took a country-specific page for a company-wide question.
-INSTRUCTION = INSTRUCTION_V1.replace(
+# Measured against version 1 on the same questions (reports/agent-v2.md), it was not shown to be
+# better: two judges disagreed on reworded questions and both scored it slightly lower on
+# questions as written, so version 1 stays the default.
+INSTRUCTION_V2 = INSTRUCTION_V1.replace(
     "6. Keep answers short: two to five sentences.",
     """6. If the question asks more than one thing, answer every part. If the passages answer
    only some parts, answer those and say plainly which part you could not find.
@@ -55,6 +58,7 @@ INSTRUCTION = INSTRUCTION_V1.replace(
    ones for a single country or entity, unless the employee names one.
 8. Keep answers short: two to six sentences.""",
 )
+INSTRUCTION = INSTRUCTION_V1
 
 Retrieve = Callable[[str, str], list[Hit]]
 

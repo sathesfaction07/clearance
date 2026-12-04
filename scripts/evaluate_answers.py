@@ -117,7 +117,7 @@ async def run(args) -> int:
     from google.adk.models.google_llm import Gemini
     from google.genai import types
 
-    from clearance.agent import INSTRUCTION, INSTRUCTION_V1, ask, build_agent
+    from clearance.agent import INSTRUCTION_V1, INSTRUCTION_V2, ask, build_agent
 
     logging.getLogger("google_adk").setLevel(logging.ERROR)
     access, _, chunks = corpus()
@@ -129,7 +129,7 @@ async def run(args) -> int:
     model = Gemini(
         model=args.model, retry_options=types.HttpRetryOptions(attempts=6, initial_delay=5)
     )
-    agent = build_agent(model, retriever, INSTRUCTION_V1 if args.agent == "v1" else INSTRUCTION)
+    agent = build_agent(model, retriever, INSTRUCTION_V2 if args.agent == "v2" else INSTRUCTION_V1)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     todo = [i for i in items(access) if i["id"] not in done_ids(out)]
@@ -425,7 +425,7 @@ def main() -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("--model", default=AGENT_MODEL)
-    r.add_argument("--agent", choices=["v1", "v2"], default="v2", help="instruction version")
+    r.add_argument("--agent", choices=["v1", "v2"], default="v1", help="instruction version")
     r.add_argument("--out", default="runs/answers.jsonl")
     r.add_argument("--resume", action="store_true")
     r.add_argument("--rpm", type=float, default=6, help="questions per minute")

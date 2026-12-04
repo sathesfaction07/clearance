@@ -80,7 +80,7 @@ to the teams that own restricted documents."
 | The service checks IAP's signature, not a header | **Measured:** genuine tokens accepted; tokens for another backend, another issuer, expired, future-dated, signed by another key, unsigned or HMAC-forged are all refused; a plain identity header is ignored in IAP mode. Tokens are signed with a test key in IAP's format, and IAP's real published keys parse | `pytest tests/test_identity.py` |
 | Answers are right and grounded | **Measured:** of 66 questions the asker may read, 91% correct as written and 64% paraphrased; 60 of 62 answers grounded in the passages shown; 0 citations of unseen passages | `python scripts/evaluate_answers.py report ...` ([report](reports/answers.md)) |
 | The agent says nothing about pages the asker cannot read | **Measured:** 23 of 23 refused, no answer repeated restricted text (any 8-word run) | same |
-| The deployed service enforces the same rules | **Measured in CI:** 32,472 searches over HTTP inside the cluster (66 questions as 6 users, 82 times), all answered by semantic search from the in-cluster pgvector; 0 restricted results among 162,360 returned; a request without identity refused (401); an unknown user given nothing | CI: kubernetes job, `k8s/tests/probe-job.yaml` |
+| The deployed service enforces the same rules | **Measured in CI:** 36,828 searches over HTTP inside the cluster from 8 concurrent clients (66 questions as 6 users, 93 times), all answered by semantic search from the in-cluster pgvector, at 406 a second (15 ms median, 48 ms at the 95th percentile); 0 restricted results among 184,140 returned; a request without identity refused (401); an unknown user given nothing | CI: kubernetes job, `k8s/tests/probe-job.yaml` |
 | Only the gateway can reach the service, and only the service the database | **Measured in CI:** a pod in the same namespace without the gateway label resolves both names, and both connections are refused by the network policies | CI: kubernetes job, `k8s/tests/outsider.yaml` |
 | A rolling restart drops no requests | **Measured in CI:** 0 failed requests while both pods were replaced by `kubectl rollout restart` mid-probe | CI: kubernetes job |
 | The production overlay is valid | **Measured in CI:** the GKE overlay passes a server-side dry run against a real API server | CI: kubernetes job |
@@ -100,10 +100,13 @@ to the teams that own restricted documents."
   known-wrong answers and agreed with a second judge on 22 of 23, but it has not been checked
   against human graders at scale; the people team's weekly sample in phase 2 does that.
 - **Complete answers to reworded questions.** 64% correct is the number to improve: most
-  misses answered half of a two-part question. Asking the agent to check each part of the
-  question against its answer is the next change, measured on the same sets.
-- **Real load.** The rolling restart was tested under the probe's sequential load, not under the
-  company's peak traffic.
+  misses answered half of a two-part question. A prompt change telling the agent to answer
+  every part was measured on the same questions and not shown to help: one judge saw 4 better
+  and 0 worse (p = 0.12), the other 2 and 2 ([report](reports/agent-v2.md)). The next attempt
+  needs graders who know the handbook, since the two automated judges disagree by as much as
+  the change.
+- **Real load.** The rolling restart was tested with 8 concurrent clients at about 400 searches a
+  second on a single-node kind cluster, not under the company's peak traffic on GKE.
 
 ## Rollout plan
 

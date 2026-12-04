@@ -122,6 +122,11 @@ model from another family (Gemma 4 31B) grades each answer against the source pa
   16 real answers with their numbers changed. A second judge (`gemini-3.5-flash`, whose free
   tier allows 20 requests a day) graded 23 of the same answers and agreed on 22; on the one
   disagreement the second judge was right, so the 91% may be one question high.
+- **A prompt fix that was not shown to help.** A second version of the instruction told the
+  agent to answer every part of the question and match its scope. On the same questions, Gemma
+  scored reworded questions 25 of 33 against 21 (4 better, 0 worse, p = 0.12), but a second
+  judge saw 2 better and 2 worse, and both scored questions as written slightly lower. Version
+  1 stays the default ([report](reports/agent-v2.md)).
 
 **Messy data:** 149 of 923 pages (16%) are stubs that only link to an internal handbook. They
 are dropped at ingestion, so they cannot fill results with titles and no content.
@@ -152,16 +157,18 @@ standard:
 The CI `kubernetes` job builds the image with the real handbook and the vectors inside and
 deploys it to a kind cluster. It then checks:
 1. A pod without the gateway label can connect to neither the service nor the database.
-2. An in-cluster probe asks every question, as written and paraphrased, as every user. It
-   must get 0 restricted results, and every answer must come from semantic search. CI has no
-   embedding model, so the probe's questions are embedded from committed vectors.
+2. An in-cluster probe asks every question, as written and paraphrased, as every user, from
+   8 clients at once. It must get 0 restricted results, and every answer must come from
+   semantic search. CI has no embedding model, so the probe's questions are embedded from
+   committed vectors.
 3. The deployment is restarted while the probe runs, and no request fails.
 4. The GKE overlay passes a server-side dry run: three zones, autoscaling, an Ingress behind
    IAP, EmbeddingGemma in the cluster for query embeddings, and network policies that admit
    only Google's load balancers.
 
-On the last run the probe made 32,472 searches through the restart, every one answered by
-semantic search from pgvector: 0 failed, and 0 restricted results among the 162,360 returned.
+On the last run the probe made 36,828 searches in 90 seconds through the restart, every one
+answered by semantic search from pgvector: 406 searches a second, 15 ms median and 48 ms at
+the 95th percentile, 0 failed, and 0 restricted results among the 184,140 returned.
 The first pod loaded the 7,544 vectors and was ready in 15 seconds; the outsider pod resolved
 both names and was refused by both.
 
