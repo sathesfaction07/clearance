@@ -1,5 +1,25 @@
 # Clearance
 
+## In plain words
+
+A company built an AI assistant that answers staff questions from its internal documents. In testing, it
+told a support engineer about a confidential legal settlement, and the launch was stopped.
+
+- **Why it matters:** pay, legal and personal information could reach anyone who asked the right
+  question, even by accident.
+- **Why the usual fix isn't enough:** the obvious answer is to search everything, then remove the secret
+  results. Here that left people with missing results in 116 of 198 searches, and the gaps hinted that
+  something was hidden.
+- **What this does:** checks what you may read *before* it searches. For each person, the pages they
+  can't open might as well not exist.
+- **Result:** no confidential page shown in any test search, and all 23 questions about pages the person
+  couldn't open were refused. Answers were right for 30 of 33 questions in the handbook's own words, but
+  only 21 of 33 when people used theirs.
+- **Why a forward deployed engineer:** the right fix depends on who may read what in this company, and on
+  measuring each option on its own documents.
+
+## For engineers
+
 An enterprise handbook assistant that only ever retrieves what the person asking is allowed
 to read. Built on 774 real pages from GitLab's public handbook (people policies, total
 rewards, finance, legal, security and support), with a deliberately unforgiving rule: a
