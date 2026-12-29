@@ -17,6 +17,9 @@ spec:
     requestPath: /readyz
     port: 8080
   timeoutSec: 30
+  # On by default, and it records the address of every request, which holds the question asked.
+  logging:
+    enable: false
 ---
 apiVersion: networking.gke.io/v1
 kind: ManagedCertificate

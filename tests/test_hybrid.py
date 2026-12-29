@@ -65,7 +65,7 @@ def test_the_service_answers_from_pgvector_and_loads_the_vectors_once(tmp_path, 
     from clearance.pgvector import PgVectorIndex, ensure_loaded
 
     _, chunks, vectors, queries, path, legal = _setup(tmp_path)
-    PgVectorIndex(DSN).conn.execute("DROP TABLE IF EXISTS chunks_meta")
+    PgVectorIndex(DSN).conn.execute("DROP TABLE IF EXISTS chunks_versions")
 
     def state():
         return State(
@@ -90,3 +90,22 @@ def test_the_service_answers_from_pgvector_and_loads_the_vectors_once(tmp_path, 
         pass  # a second replica finds the same chunks already loaded
     assert '"loaded_vectors": false' in capsys.readouterr().out
     assert ensure_loaded(PgVectorIndex(DSN), chunks, vectors) is False
+
+
+@needs_pg
+def test_an_update_does_not_replace_the_chunks_under_the_replicas_still_running(tmp_path):
+    from clearance.pgvector import PgVectorIndex, ensure_loaded
+
+    _, chunks, vectors, _, _, _ = _setup(tmp_path)
+    conn = PgVectorIndex(DSN).conn
+    conn.execute("DROP TABLE IF EXISTS versioned_versions")
+    everyone = frozenset(c.group for c in chunks)
+    replicas = []
+    for n in range(3):  # three releases of the handbook, each one chunk shorter
+        pg = PgVectorIndex(DSN, table="versioned")
+        assert ensure_loaded(pg, chunks[n:], vectors) is True
+        replicas.append(pg)
+        if n:  # the replica of the release before still finds all of its own chunks
+            found = replicas[n - 1].search(vectors.matrix[n - 1], everyone, k=1, mode="exact")
+            assert found[0].id == chunks[n - 1].id
+    assert len(conn.execute("SELECT * FROM versioned_versions").fetchall()) == 2  # oldest dropped

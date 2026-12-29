@@ -97,7 +97,7 @@ def judge_prompt(question: str, reference: str, passages: str, answer: str) -> s
     return JUDGE_PROMPT.format(
         question=question,
         reference=reference[:8000],
-        passages=passages[:12000] or "(none)",
+        passages=passages[:60000] or "(none)",
         answer=CITATION_FREE.sub("", answer).strip(),
     )
 

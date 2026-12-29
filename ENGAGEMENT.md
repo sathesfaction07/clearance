@@ -42,8 +42,9 @@ to the teams that own restricted documents."
   index scores only chunks the asker may read, and computes its ranking statistics from those
   chunks only. Restricted pages have no effect at all on another user's results.
 - **Semantic retrieval in pgvector,** chosen on evidence over keyword and hybrid search, with
-  the permission filter inside the vector search (pgvector 0.8's iterative scan) so nobody is
-  starved. Keyword search is the fallback when a question cannot be embedded, and every
+  the permission filter inside the vector search (an exact scan of the asker's chunks) so nobody
+  is starved. Keyword search is the fallback when a question cannot be embedded or the database is
+  away, and every
   response says which one answered.
 - **An answering agent on ADK** whose one tool searches as the session's user (set by the
   application, never by the model). Citations of passages the agent was not shown are removed
@@ -76,15 +77,15 @@ to the teams that own restricted documents."
 | Restricted pages do not move anyone else's results | **Measured:** 0 of 198 searches differ from an index without the restricted pages. With corpus-wide statistics: 165 differ in score and 136 in order | same |
 | Retrieval finds the right page | **Measured:** keyword search, top 5: 97% of questions as written (MRR 0.88). One question is 3%, so the chunking strategies are within noise of each other | same |
 | Semantic search handles employees' own wording | **Measured:** on the same 33 questions reworded, the right page is in the top 5 for 88% with semantic search, 79% hybrid, 36% keyword (semantic vs keyword: 18 wins to 1, p < 0.001) | `python scripts/evaluate_semantic.py` (CI: handbook job) |
-| Filtering inside pgvector does not starve users | **Measured on pgvector 0.8:** Postgres's own plan cuts 111 of 396 searches short, a forced HNSW scan 156; the shipped iterative scan 0, at 1.8 ms median. No mode returns a restricted chunk | same, against pgvector 0.8 in CI |
+| Filtering inside pgvector does not starve users | **Measured on pgvector 0.8:** Postgres's own plan cuts 111 of 396 searches short, a forced HNSW scan 156; the iterative scan 0, at 1.8 ms median, and the shipped exact scan 0, at 15 ms. No mode returns a restricted chunk | same, against pgvector 0.8 in CI |
 | The service checks IAP's signature, not a header | **Measured:** genuine tokens accepted; tokens for another backend, another issuer, expired, future-dated, signed by another key, unsigned or HMAC-forged are all refused; a plain identity header is ignored in IAP mode. Tokens are signed with a test key in IAP's format, and IAP's real published keys parse | `pytest tests/test_identity.py` |
-| Answers are right and grounded | **Measured:** of 66 questions the asker may read, 91% correct as written and 64% paraphrased; 60 of 62 answers grounded in the passages shown; 0 citations of unseen passages | `python scripts/evaluate_answers.py report ...` ([report](reports/answers.md)) |
+| Answers are right and grounded | **Measured:** of 66 questions the asker may read, 91% correct as written and 64% paraphrased; 60 of 62 answers grounded in the passages shown; 0 citations of unseen passages. Graded on answers from before the agent was given whole passages | `python scripts/evaluate_answers.py report ...` ([report](reports/answers.md)) |
 | The agent says nothing about pages the asker cannot read | **Measured:** 23 of 23 refused, no answer repeated restricted text (any 8-word run) | same |
-| The deployed service enforces the same rules | **Measured in CI:** 28,908 to 36,828 searches per run over HTTP inside the cluster from 8 concurrent clients (66 questions as 6 users, repeated for 90 seconds), all answered by semantic search from the in-cluster pgvector, at 318 to 406 a second (15 to 20 ms median, 48 to 60 ms at the 95th percentile, over the last two runs); 0 restricted results returned; a request without identity refused (401); an unknown user given nothing | CI: kubernetes job, `k8s/tests/probe-job.yaml` |
+| The deployed service enforces the same rules | **Measured in CI:** 28,908 to 36,828 searches per run over HTTP inside the cluster from 8 concurrent clients (66 questions as 6 users, repeated for 90 seconds), all answered by semantic search from the in-cluster pgvector, at 318 to 406 a second (15 to 20 ms median, 48 to 60 ms at the 95th percentile, over the last two runs, with the iterative scan shipped before); 0 restricted results returned; a request without identity refused (401); an unknown user given nothing | CI: kubernetes job, `k8s/tests/probe-job.yaml` |
 | Only the gateway can reach the service, and only the service the database | **Measured in CI:** a pod in the same namespace without the gateway label resolves both names, and both connections are refused by the network policies | CI: kubernetes job, `k8s/tests/outsider.yaml` |
 | A rolling restart drops no requests | **Measured in CI:** 0 failed requests while both pods were replaced by `kubectl rollout restart` mid-probe | CI: kubernetes job |
 | The production overlay is valid | **Measured in CI:** the GKE overlay passes a server-side dry run against a real API server | CI: kubernetes job |
-| The service is light | **Measured on a laptop:** keyword index of 7,544 chunks built in about 1 second; about 95 MB of memory; a keyword search takes 1.1 ms at the median. **In CI:** a pgvector search takes 1.8 ms at the median; the first pod loads the vectors and is ready in 15 seconds | `uvicorn --factory clearance.service:from_env` |
+| The service is light | **Measured on a laptop:** keyword index of 7,544 chunks built in about 1 second; about 95 MB of memory; a keyword search takes 1.1 ms at the median. **In CI:** an exact pgvector search takes 15 ms at the median; the first pod loads the vectors and is ready in 15 seconds | `uvicorn --factory clearance.service:from_env` |
 
 ## What is not yet proven
 
@@ -120,11 +121,13 @@ to the teams that own restricted documents."
 ## Risks and open items
 
 - **Stale groups.** Someone who leaves the legal team keeps access until the access file
-  changes. With identity-provider sync, the delay must be measured and agreed with security.
+  changes, and for up to 5 seconds after. With identity-provider sync, the delay must be measured and agreed with security.
 - **The keyword fallback is in memory per pod.** Fine at 7,544 chunks; semantic search is
   already in pgvector. At hundreds of thousands of chunks the fallback moves to the database
   too (Postgres full-text search), with the same per-group statistics.
-- **Approximate search quietly degrades with restriction.** The iterative scan has a ceiling
+- **Exact search gets slower as the handbook grows.** The approximate index is faster, but what it
+  finds depends a little on restricted pages, and it quietly degrades with restriction. The iterative
+  scan has a ceiling
   (`hnsw.max_scan_tuples`). For a user who can read very little of a very large corpus, a
   per-group partition or partial index is the next step; the CI check fails the build if any
   search is cut short, so the problem cannot return unnoticed.

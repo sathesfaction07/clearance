@@ -5,13 +5,14 @@ Semantic is the default because it was measured best: on paraphrased questions i
 right page in the top 5 for 88% of questions, against 36% for keyword and 79% for hybrid
 (reports/semantic.md).
 
-If embedding the question fails (the embedding service is down or out of quota), the search
-falls back to keyword results instead of failing, and says so: `retrieve` returns which
-method answered, and the service reports it with every response.
+If embedding the question fails (the embedding service is down or out of quota), or the
+database cannot be reached, the search falls back to keyword results instead of failing, and
+says so: `retrieve` returns which method answered, and the service reports it with every response.
 """
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from typing import Protocol
 
@@ -23,6 +24,8 @@ from clearance.dense import DenseIndex, Vectors, fuse, text_hash
 from clearance.index import Bm25Index, Hit
 
 DEPTH = 20
+CACHED_QUERIES = 256
+RETRY_DATABASE_S = 10.0
 QueryEmbedder = Callable[[str], np.ndarray]
 
 
@@ -62,6 +65,7 @@ class Retriever:
         self.dense = dense
         self.embed_query = embed_query
         self._cache: dict[str, np.ndarray] = {}
+        self._try_again_at = 0.0
 
     @classmethod
     def in_memory(
@@ -78,12 +82,16 @@ class Retriever:
     def query_vector(self, query: str) -> np.ndarray | None:
         if self.embed_query is None:
             return None
-        if query not in self._cache:
+        vec = self._cache.get(query)
+        if vec is None:
             try:
-                self._cache[query] = self.embed_query(query)
+                vec = self.embed_query(query)
             except Exception:
                 return None
-        return self._cache[query]
+            if len(self._cache) >= CACHED_QUERIES:  # questions are personal, and memory is finite
+                self._cache.pop(next(iter(self._cache)), None)
+            self._cache[query] = vec
+        return vec
 
     def __call__(self, query: str, user: str, k: int | None = None) -> list[Hit]:
         return self.retrieve(query, self.access.groups_of(user), k)[0]
@@ -92,10 +100,15 @@ class Retriever:
         self, query: str, groups: frozenset[str], k: int | None = None
     ) -> tuple[list[Hit], str]:
         k = k or self.k
-        vec = self.query_vector(query) if self.dense is not None else None
+        away = time.monotonic() < self._try_again_at
+        vec = self.query_vector(query) if self.dense is not None and not away else None
         if vec is None or self.dense is None:
             return self.bm25.search(query, groups, k=k), "keyword"
+        try:
+            near = self.dense.search(vec, groups, k=k if self.mode == "semantic" else DEPTH)
+        except Exception:  # the database is away: keyword results are better than none
+            self._try_again_at = time.monotonic() + RETRY_DATABASE_S  # nor should everyone wait
+            return self.bm25.search(query, groups, k=k), "keyword"
         if self.mode == "semantic":
-            return self.dense.search(vec, groups, k=k), "semantic"
-        keyword = self.bm25.search(query, groups, k=DEPTH)
-        return fuse([keyword, self.dense.search(vec, groups, k=DEPTH)], k=k), "hybrid"
+            return near, "semantic"
+        return fuse([self.bm25.search(query, groups, k=DEPTH), near], k=k), "hybrid"

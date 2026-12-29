@@ -25,6 +25,15 @@ Configuration, all from the environment:
   * `CLEARANCE_VECTORS`: the committed chunk embeddings
   * `CLEARANCE_QUERY_EMBEDDER`: `ollama` (EmbeddingGemma at `OLLAMA_HOST`) or `fixture`
     (precomputed vectors for known questions in `CLEARANCE_QUERY_VECTORS`, for CI)
+  * `CLEARANCE_PG_MODE`: `exact` (default) or `hnsw_iterative` (see `pgvector.PgDense`)
+
+The access file is read again every few seconds. A person removed from a group loses its pages
+within that time, without a restart. If the groups of the sections change, the service stops
+answering until its index is rebuilt with the new ones. A file that cannot be read is reported,
+and the last good one stays in force.
+
+`/search` also takes a POST with `{"q": ..., "k": ...}`. Load balancers and proxies log the
+address of a request, and with GET the question is part of it.
 
 Every response says which retrieval answered it: if the question cannot be embedded, the
 search falls back to keyword results rather than failing.
@@ -32,6 +41,7 @@ search falls back to keyword results rather than failing.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -57,6 +67,7 @@ from clearance.retrieval import FixtureQueries, QueryEmbedder, Retriever
 MAX_K = 20
 MAX_QUERY = 500
 SNIPPET = 400
+ACCESS_CHECK_S = 5.0
 
 
 @dataclass
@@ -72,11 +83,16 @@ class State:
     access: Access | None = None
     retriever: Retriever | None = None
     error: str = ""
+    pg_mode: str = "exact"
+    _access_seen: str = ""
+    _access_checked: float = float("-inf")
+    _access_lock: threading.Lock = field(default_factory=threading.Lock)
     ready: threading.Event = field(default_factory=threading.Event)
 
     def build(self) -> None:
         started = time.perf_counter()
         try:
+            seen = _digest(self.access_path)
             access = Access.load(self.access_path)
             corpus = load(self.corpus_dir, access)
             if not corpus.docs:
@@ -92,10 +108,10 @@ class State:
                     )
                 pg = _connect(PgVectorIndex, self.pg_dsn)
                 loaded = ensure_loaded(pg, chunks, Vectors.load(self.vectors_path))
-                dense = PgDense(pg, chunks)
+                dense = PgDense(pg, chunks, self.pg_mode)
             elif self.retrieval != "keyword":
                 raise ValueError(f"retrieval must be keyword, semantic or hybrid: {self.retrieval}")
-            self.access = access
+            self.access, self._access_seen, self.error = access, seen, ""
             mode = "hybrid" if self.retrieval == "hybrid" else "semantic"
             self.retriever = Retriever(chunks, access, dense, self.query_embedder, mode=mode)
             self.ready.set()
@@ -111,6 +127,44 @@ class State:
         except Exception as e:  # stay alive and unready, and say why
             self.error = f"{type(e).__name__}: {e}"
             _log(event="index_failed", error=self.error)
+
+    def current_access(self) -> Access | None:
+        """Who may read what, as the access file says now. None while the index is rebuilt."""
+        with self._access_lock:
+            now = time.monotonic()
+            if now - self._access_checked < ACCESS_CHECK_S or not self.ready.is_set():
+                return self.access if self.ready.is_set() else None
+            self._access_checked = now
+            try:
+                seen = _digest(self.access_path)
+                if seen == self._access_seen:
+                    return self.access
+                access = Access.load(self.access_path)
+            except Exception as e:
+                _log(event="access_file_unusable", error=type(e).__name__)
+                return self.access
+            assert self.access is not None and self.retriever is not None
+            if access.section_groups == self.access.section_groups:
+                self.access = self.retriever.access = access
+                self._access_seen = seen
+                _log(event="access_updated", users=len(access.user_groups))
+                return access
+            # A page may now belong to another group, and the index still says the old one.
+            self.ready.clear()
+            _log(event="rebuilding", reason="the groups of the sections changed")
+            threading.Thread(target=self._rebuild, daemon=True).start()
+            return None
+
+    def _rebuild(self) -> None:
+        """Until it works: a wrong file that is then corrected must not need a restart."""
+        self.build()
+        while not self.ready.is_set():
+            time.sleep(ACCESS_CHECK_S)
+            self.build()
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _connect(factory, dsn: str, attempts: int = 60, wait: float = 2.0):
@@ -162,18 +216,29 @@ def create_app(state: State, background: bool = True) -> Starlette:
             return _error(401, "no authenticated user")
         if not state.ready.is_set() or state.retriever is None or state.access is None:
             return _error(503, "not ready")
-        query = request.query_params.get("q", "").strip()
+        asked: dict = dict(request.query_params)
+        if request.method == "POST":
+            try:
+                asked = await request.json()
+            except ValueError:
+                asked = {}
+            if not isinstance(asked, dict):
+                return _error(400, 'send {"q": "..."}')
+        query = str(asked.get("q") or "").strip()
         if not query or len(query) > MAX_QUERY:
             return _error(400, f"q is required, at most {MAX_QUERY} characters")
         try:
-            k = int(request.query_params.get("k", "5"))
-        except ValueError:
+            k = int(asked.get("k", 5))
+        except (TypeError, ValueError):
             return _error(400, "k must be a number")
         if not 1 <= k <= MAX_K:
             return _error(400, f"k must be between 1 and {MAX_K}")
         started = time.perf_counter()
-        groups = state.access.groups_of(user)
-        hits, method = await run_in_threadpool(state.retriever.retrieve, query, groups, k)
+        access, retriever = state.current_access(), state.retriever
+        if access is None or retriever.access is not access:  # being rebuilt right now
+            return _error(503, "not ready")
+        groups = access.groups_of(user)
+        hits, method = await run_in_threadpool(retriever.retrieve, query, groups, k)
         _log(
             event="search",
             user=user,
@@ -203,7 +268,7 @@ def create_app(state: State, background: bool = True) -> Starlette:
         routes=[
             Route("/healthz", healthz),
             Route("/readyz", readyz),
-            Route("/search", search),
+            Route("/search", search, methods=["GET", "POST"]),
         ],
         lifespan=lifespan,
     )
@@ -221,6 +286,7 @@ def from_env() -> Starlette:
             pg_dsn=os.environ.get("CLEARANCE_PG_DSN", ""),
             vectors_path=_path("CLEARANCE_VECTORS"),
             query_embedder=query_embedder_from_env(),
+            pg_mode=os.environ.get("CLEARANCE_PG_MODE", "exact"),
         )
     )
 

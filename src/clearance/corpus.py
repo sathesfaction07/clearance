@@ -31,11 +31,18 @@ class Access:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         return cls(
             section_groups=dict(raw["sections"]),
-            user_groups={u: frozenset(g) for u, g in raw["users"].items()},
+            user_groups={str(u).strip().lower(): _groups(u, g) for u, g in raw["users"].items()},
         )
 
     def groups_of(self, user: str) -> frozenset[str]:
-        return self.user_groups.get(user, frozenset())  # unknown users can read nothing
+        # Unknown users can read nothing. Case is ignored: sign-in systems change it.
+        return self.user_groups.get(user.strip().lower(), frozenset())
+
+
+def _groups(user: str, groups: object) -> frozenset[str]:
+    if not isinstance(groups, list):  # "sam: all-staff" would become the letters a, l, l...
+        raise ValueError(f"the groups of {user!r} must be a list, such as [all-staff]")
+    return frozenset(str(g) for g in groups)
 
 
 @dataclass

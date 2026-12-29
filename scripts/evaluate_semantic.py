@@ -25,7 +25,7 @@ from clearance.index import Bm25Index
 ROOT = Path(__file__).resolve().parents[1]
 SETS = {"questions.yaml": "As written", "questions-paraphrased.yaml": "Paraphrased"}
 DEPTH = 20  # chunks taken from each retriever before fusing and de-duplicating pages
-SHIPPED_PG = "hnsw_iterative"
+SHIPPED_PG = "exact"
 
 
 def question_vectors(name, questions, vectors):
@@ -220,10 +220,10 @@ def main() -> int:
         least = min(access.user_groups.values(), key=len)
         open_share = sum(c.group in least for c in chunks) / len(chunks)
         names = {
-            "exact": "Exact (no vector index)",
+            "exact": "Exact, no vector index (shipped)",
             "planner": "Postgres's own choice",
             "hnsw": "HNSW index, filter applied to what it finds",
-            "hnsw_iterative": "HNSW with iterative scan (shipped)",
+            "hnsw_iterative": "HNSW with iterative scan",
         }
         lines += [
             "",
@@ -249,7 +249,9 @@ def main() -> int:
             "by everyone, "
             "so for most questions the nearest 40 hold too few readable chunks: users are "
             "starved exactly as with filtering after ranking. The iterative scan keeps "
-            "walking the graph until 5 readable chunks are found.",
+            "walking the graph until 5 readable chunks are found. It still walks a graph built "
+            "from everyone's chunks, so what it finds depends a little on restricted ones; the "
+            "exact scan compares the question with the asker's chunks and nothing else.",
             "",
             "Plan Postgres chose by itself for the least-privileged user:",
             "",

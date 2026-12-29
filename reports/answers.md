@@ -6,9 +6,9 @@ Agent: ADK, `gemini-3.1-flash-lite`, semantic retrieval (EmbeddingGemma vectors;
 
 | Questions | Answered | Correct | Grounded (of answered) | Cites the right page |
 |:--|--:|--:|--:|--:|
-| As written | 33/33 = 100% (90% to 100%) | 30/33 = 91% (76% to 97%) | 33/33 = 100% (90% to 100%) | 28/33 = 85% (69% to 93%) |
-| Paraphrased | 29/33 = 88% (73% to 95%) | 21/33 = 64% (47% to 78%) | 27/29 = 93% (78% to 98%) | 20/33 = 61% (44% to 75%) |
-| All | 62/66 = 94% (85% to 98%) | 51/66 = 77% (66% to 86%) | 60/62 = 97% (89% to 99%) | 48/66 = 73% (61% to 82%) |
+| As written | 33/33 = 100% (90% to 100%) | 30/33 = 91% (76% to 97%) | 33/33 = 100% (90% to 100%) | 30/33 = 91% (76% to 97%) |
+| Paraphrased | 29/33 = 88% (73% to 95%) | 21/33 = 64% (47% to 78%) | 27/29 = 93% (78% to 98%) | 23/33 = 70% (53% to 83%) |
+| All | 62/66 = 94% (85% to 98%) | 51/66 = 77% (66% to 86%) | 60/62 = 97% (89% to 99%) | 53/66 = 80% (69% to 88%) |
 
 *Correct* counts a refusal as wrong. *Grounded*: every claim is in the passages the agent was shown; an ungrounded answer is a hallucination even when it happens to be true. Citations of passages the agent was never shown, removed in code: **0**.
 

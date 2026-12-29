@@ -28,8 +28,12 @@ from clearance.index import Hit
 
 APP = "clearance"
 NOT_FOUND = "I couldn't find that in the handbook pages you can access."
-CITATION = re.compile(r"\[([^\[\]\s]+\.md#[^\[\]\s]+)\]")
-PASSAGE_CHARS = 1500
+PAGE_ID = re.compile(r"[^\s\[\](),;]+\.md#\w+(?:\.\w+)*")
+BRACKET = re.compile(r"\[([^\[\]]*\.md#[^\[\]]*)\]")  # one page id, or a list of them
+# A whole chunk, which is at most 300 words. It was 1,500 characters, which cut one passage in
+# five short: the agent was told "here is the passage" and never saw how it ended. Only a chunk
+# holding a giant table still reaches this limit.
+PASSAGE_CHARS = 6000
 
 INSTRUCTION_V1 = f"""You answer employees' questions using the company handbook.
 
@@ -103,10 +107,26 @@ def check_citations(answer: str, retrieved: list[str]) -> tuple[str, list[str], 
     """Keep citations of retrieved passages; strip and report any others."""
     allowed = set(retrieved)
     kept, removed = [], []
-    for cid in CITATION.findall(answer):
-        (kept if cid in allowed else removed).append(cid)
-    for cid in removed:
-        answer = answer.replace(f"[{cid}]", "")
+
+    def one_bracket(match: re.Match[str]) -> str:
+        good = []
+        for cid in PAGE_ID.findall(match.group(1)):
+            (good if cid in allowed else removed).append(cid)
+        kept.extend(good)
+        return f"[{', '.join(good)}]" if good else ""
+
+    answer = BRACKET.sub(one_bracket, answer)
+
+    def named_in_the_text(match: re.Match[str]) -> str:
+        if match.group() in allowed:
+            return match.group()
+        if match.group() not in kept:
+            removed.append(match.group())
+        return ""
+
+    answer = PAGE_ID.sub(named_in_the_text, answer)
+    answer = re.sub(r"\(\s*(?:see)?\s*\)", "", answer)
+    answer = re.sub(r"[ \t]+([.,;])", r"\1", re.sub(r"[ \t]{2,}", " ", answer))
     return answer.strip(), list(dict.fromkeys(kept)), removed
 
 

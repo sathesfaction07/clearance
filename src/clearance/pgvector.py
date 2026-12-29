@@ -43,17 +43,20 @@ class PgHit:
 
 class PgVectorIndex:
     def __init__(self, dsn: str, table: str = "chunks") -> None:
-        import psycopg
-        from pgvector.psycopg import register_vector
-
-        self.conn = psycopg.connect(dsn, autocommit=True)
-        self.conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
-        register_vector(self.conn)
-        self.table = table
+        self.dsn, self.table = dsn, table
         self._lock = threading.Lock()  # one connection per process, shared by requests
+        self._connect()
         self.version = self.conn.execute(
             "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
         ).fetchone()[0]
+
+    def _connect(self) -> None:
+        import psycopg
+        from pgvector.psycopg import register_vector
+
+        self.conn = psycopg.connect(self.dsn, autocommit=True, connect_timeout=5)
+        self.conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        register_vector(self.conn)
 
     @property
     def iterative(self) -> bool:
@@ -116,10 +119,24 @@ class PgVectorIndex:
         ef_search: int = 40,
     ) -> list[PgHit]:
         q = normalise(query.reshape(1, -1))[0]
-        with self._lock, self.conn.transaction():
-            for s in self._settings(mode, ef_search):
-                self.conn.execute(s)
-            rows = self.conn.execute(self._query(), (q, sorted(groups), q, k)).fetchall()
+        settings = self._settings(mode, ef_search)
+
+        def run() -> list[tuple[str, float]]:
+            with self.conn.transaction():
+                for s in settings:
+                    self.conn.execute(s)
+                return self.conn.execute(self._query(), (q, sorted(groups), q, k)).fetchall()
+
+        with self._lock:
+            try:
+                rows = run()
+            except Exception:
+                if not (self.conn.closed or self.conn.broken):
+                    raise
+                # The database restarted. Without this, every later search failed until the
+                # service was restarted too.
+                self._connect()
+                rows = run()
         return [PgHit(i, float(d)) for i, d in rows]
 
     def plan(self, query: np.ndarray, groups: frozenset[str], mode: str, k: int = 5) -> str:
@@ -143,31 +160,56 @@ def fingerprint(chunks: Sequence[Chunk], vectors: Vectors) -> str:
 def ensure_loaded(pg: PgVectorIndex, chunks: Sequence[Chunk], vectors: Vectors) -> bool:
     """Load the chunks unless the database already holds exactly these. Replicas starting
     together take an advisory lock, so one loads and the others wait and then skip.
-    Returns whether this call loaded them."""
-    want = fingerprint(chunks, vectors)
-    meta = f"{pg.table}_meta"
+    Returns whether this call loaded them.
+
+    Each version of the handbook gets its own table. During an update, old and new replicas
+    run side by side, and an old one must not find the new version's chunks under it. The
+    version before is kept for them; older ones are dropped."""
+    base, want = pg.table, fingerprint(chunks, vectors)
+    lock_name, meta = base, f"{base}_versions"
+    pg.table = f"{base}_{want}"
     with pg._lock:
-        pg.conn.execute("SELECT pg_advisory_lock(hashtext(%s))", (pg.table,))
+        pg.conn.execute("SELECT pg_advisory_lock(hashtext(%s))", (lock_name,))
         try:
-            pg.conn.execute(f"CREATE TABLE IF NOT EXISTS {meta} (fingerprint text NOT NULL)")
-            row = pg.conn.execute(f"SELECT fingerprint FROM {meta}").fetchone()
-            if row and row[0] == want:
+            pg.conn.execute(
+                f"CREATE TABLE IF NOT EXISTS {meta} (fingerprint text PRIMARY KEY, "
+                "loaded_at timestamptz NOT NULL DEFAULT clock_timestamp())"
+            )
+            known = pg.conn.execute(
+                f"UPDATE {meta} SET loaded_at = clock_timestamp() WHERE fingerprint = %s "
+                "RETURNING fingerprint",
+                (want,),
+            ).fetchone()
+            if known:
                 return False
             pg.load(chunks, vectors)
-            pg.conn.execute(f"DELETE FROM {meta}")
-            pg.conn.execute(f"INSERT INTO {meta} VALUES (%s)", (want,))
+            pg.conn.execute(f"INSERT INTO {meta} (fingerprint) VALUES (%s)", (want,))
+            old = pg.conn.execute(
+                f"SELECT fingerprint FROM {meta} ORDER BY loaded_at DESC OFFSET 2"
+            ).fetchall()
+            for (version,) in old:
+                pg.conn.execute(f"DROP TABLE IF EXISTS {base}_{version}")
+                pg.conn.execute(f"DELETE FROM {meta} WHERE fingerprint = %s", (version,))
             return True
         finally:
-            pg.conn.execute("SELECT pg_advisory_unlock(hashtext(%s))", (pg.table,))
+            pg.conn.execute("SELECT pg_advisory_unlock(hashtext(%s))", (lock_name,))
 
 
 class PgDense:
-    """pgvector as the semantic half of hybrid retrieval, in the shipped mode."""
+    """pgvector as the semantic half of retrieval.
 
-    def __init__(self, pg: PgVectorIndex, chunks: Sequence[Chunk]) -> None:
+    `exact` is the default. The approximate index holds everyone's chunks in one graph, so which
+    neighbours it finds depends a little on chunks the asker may not read: one search in seven
+    came back different from an exact one. An exact search compares the question with the asker's
+    chunks and nothing else. At this size it takes 15 ms; with hundreds of thousands of chunks,
+    `hnsw_iterative` is the faster choice, with that caveat."""
+
+    def __init__(self, pg: PgVectorIndex, chunks: Sequence[Chunk], mode: str = "exact") -> None:
+        if mode not in ("exact", "hnsw_iterative"):  # the other two leave people short of results
+            raise ValueError(f"mode must be exact or hnsw_iterative, not {mode!r}")
         self.pg = pg
         self.by_id = {c.id: c for c in chunks}
-        self.mode = "hnsw_iterative" if pg.iterative else "exact"
+        self.mode = mode
 
     def search(self, query: np.ndarray, groups: frozenset[str], k: int = 5) -> list[Hit]:
         return [

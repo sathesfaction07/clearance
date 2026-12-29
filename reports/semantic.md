@@ -38,12 +38,12 @@ pgvector 0.8.0; 7544 chunks loaded and indexed (HNSW, m 16, ef_construction 64) 
 
 | Mode | Searches | Restricted returned | Fewer than 5 results | Same results as exact | Median ms | p95 ms |
 |:--|--:|--:|--:|--:|--:|--:|
-| Exact (no vector index) | 396 | 0 | 0 | 100.0% | 15.1 | 39.6 |
+| Exact, no vector index (shipped) | 396 | 0 | 0 | 100.0% | 15.1 | 39.6 |
 | Postgres's own choice | 396 | 0 | 111 | 74.5% | 1.4 | 4.4 |
 | HNSW index, filter applied to what it finds | 396 | 0 | 156 | 63.6% | 1.7 | 1.9 |
-| HNSW with iterative scan (shipped) | 396 | 0 | 0 | 85.8% | 1.8 | 7.2 |
+| HNSW with iterative scan | 396 | 0 | 0 | 85.8% | 1.8 | 7.2 |
 
-The HNSW graph search finds the 40 nearest chunks of any group, and the filter then removes those the user may not read. Only 8% of chunks are readable by everyone, so for most questions the nearest 40 hold too few readable chunks: users are starved exactly as with filtering after ranking. The iterative scan keeps walking the graph until 5 readable chunks are found.
+The HNSW graph search finds the 40 nearest chunks of any group, and the filter then removes those the user may not read. Only 8% of chunks are readable by everyone, so for most questions the nearest 40 hold too few readable chunks: users are starved exactly as with filtering after ranking. The iterative scan keeps walking the graph until 5 readable chunks are found. It still walks a graph built from everyone's chunks, so what it finds depends a little on restricted ones; the exact scan compares the question with the asker's chunks and nothing else.
 
 Plan Postgres chose by itself for the least-privileged user:
 

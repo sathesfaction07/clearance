@@ -1,6 +1,6 @@
 # PostgreSQL with pgvector: semantic retrieval for the service. Every chunk's vector is
-# stored with its access group, and the service filters on the group inside the vector search
-# (pgvector's iterative index scan), so nothing restricted is returned and nobody is starved.
+# stored with its access group, and the service compares a question only with chunks of the
+# asker's groups (an exact scan), so nothing restricted is returned and nobody is starved.
 # The service loads the committed vectors at start-up when the database does not already
 # hold exactly these chunks.
 apiVersion: v1

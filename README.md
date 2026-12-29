@@ -133,7 +133,7 @@ Embeddings come from EmbeddingGemma, Google's open 300M-parameter model, run loc
 On paraphrased questions, semantic search finds the page where keyword search does not 18
 times, and the reverse once (sign test p < 0.001). Fusing in keyword results did not help:
 semantic beat hybrid 4 to 1, which is not significant. So semantic search is shipped, with
-keyword search as the fallback when a question cannot be embedded. A semantic score depends
+keyword search as the fallback when a question cannot be embedded or the database is away. A semantic score depends
 only on the question and the chunk, so restricted pages cannot shift it.
 
 **Where the filter sits inside pgvector** (66 questions × 6 users, top 5). The filter is a
@@ -142,19 +142,23 @@ everyone else depends on the plan:
 
 | pgvector mode | Searches with fewer than 5 results | Same results as exact search |
 |:--|--:|--:|
-| Exact (no vector index) | 0 of 396 | 100% |
+| Exact, no vector index (shipped) | **0 of 396** | 100% |
 | Whatever plan Postgres chooses by itself | **111 of 396** | 75% |
 | HNSW index, filter applied to what it finds | **156 of 396** | 64% |
-| HNSW with iterative scan (shipped) | **0 of 396** | 86% |
+| HNSW with iterative scan | 0 of 396 | 86% |
 
 Measured on pgvector 0.8.0 in CI. The HNSW graph walk collects the 40 nearest chunks of any
 group and only then applies the filter. Only 8% of chunks are readable by everyone, so for
 users who can read little, most of those 40 are removed: the same starvation as filtering
 after ranking. Postgres picks that plan by itself for most users (it scans exactly for the
 least-privileged one). The iterative scan keeps walking the graph until it has 5 readable
-chunks: nobody is cut short, at 1.8 ms median against 15 ms for an exact scan. Its results
-match exact search 86% of the time; the rest are near ties an approximate index orders
-differently.
+chunks: nobody is cut short, at 1.8 ms median against 15 ms for an exact scan.
+
+The iterative scan was shipped at first, and that was a mistake. It walks one graph built from
+everyone's chunks, so which chunks it finds depends a little on pages the asker may not open. That
+broke the promise above, that restricted pages change nothing. The exact scan keeps it, and at this
+size 15 ms is fine. With hundreds of thousands of chunks, `CLEARANCE_PG_MODE=hnsw_iterative` is
+faster, at that price.
 
 **Answers** ([report](reports/answers.md)). The ADK agent (`gemini-3.1-flash-lite`) searches as
 the session's user and must answer only from what it retrieves, citing passages. A larger
@@ -164,6 +168,11 @@ model from another family (Gemma 4 31B) grades each answer against the source pa
 |:--|--:|--:|--:|
 | As written (33) | 100% | **91%** (76% to 97%) | 100% |
 | Paraphrased (33) | 88% | **64%** (47% to 78%) | 93% |
+
+These answers were given when the agent saw only the first 1,500 characters of each passage. It now sees
+whole passages. The same 99 questions were asked again that way: it answered 63 of 66 instead of 62, cited
+the right page in 55 instead of 53, and refused exactly as before. **Those new answers are not graded yet**,
+so the table shows the older ones.
 
 - **Hallucination is rare; incompleteness is not.** 60 of 62 answers made no claim outside
   the passages the agent was shown. Most wrong answers on paraphrased questions answered half
@@ -195,9 +204,13 @@ caller's identity, never taken from the request.
   signature against IAP's published keys, and its issuer, audience (this backend service
   only), expiry and email. It ignores the plain header.
 - A request with no identity gets 401. An unknown user gets an empty list.
-- Query text is not logged, and uvicorn's access log is off because it would record it.
+- Query text is not logged. Uvicorn's access log and the GKE load balancer's log are off, because
+  both would record it. A question can also be sent in the body of a POST, for proxies you do not
+  control.
+- The access file is read again every few seconds. Someone removed from a group loses its pages
+  without a restart.
 - Every response says which retrieval answered it: `semantic`, or `keyword` if the question
-  could not be embedded.
+  could not be embedded or the database could not be reached.
 
 `k8s/` deploys it, with PostgreSQL and pgvector beside it, under the restricted Pod Security
 standard:
@@ -205,7 +218,8 @@ standard:
 - network policies: only gateway pods reach the service; the service reaches only DNS and its
   database; only the service reaches the database, which reaches nothing;
 - the first pod to start loads the committed vectors into pgvector under an advisory lock, and
-  later pods find them already loaded;
+  later pods find them already loaded. Each version of the handbook has its own table, so pods of the
+  old version keep working during an update;
 - readiness that waits for the index, a zero-unavailable rolling update and a disruption
   budget.
 
@@ -224,9 +238,30 @@ deploys it to a kind cluster. It then checks:
 Each run the probe makes about 29,000 to 37,000 searches in 90 seconds through the restart,
 every one answered by semantic search from pgvector: 318 to 406 searches a second, 15 to 20 ms
 median and 48 to 60 ms at the 95th percentile over the last two runs (GitHub's shared runners
-vary), with 0 failed and 0 restricted results in every run.
+vary), with 0 failed and 0 restricted results in every run. These speeds were measured with the
+iterative scan; the exact scan now shipped is slower and has not been timed in the cluster.
 The first pod loaded the 7,544 vectors and was ready in 15 seconds; the outsider pod resolved
 both names and was refused by both.
+
+## Found later, by reading the code
+
+All tests passed while these were wrong. Each now has a test that failed before its fix
+(`tests/test_found_by_reading.py`).
+
+| What was wrong | What happens now |
+|:--|:--|
+| The check on cited pages skipped brackets naming two pages, which the model wrote in 21 of 63 answers | Every page an answer names is checked, in a list or outside brackets |
+| The agent was given only the first 1,500 characters of a passage. One passage in five is longer | It gets the whole passage. Answers were asked again; grading them is still to do |
+| After a database restart, every search failed until the service was restarted | It connects again. While the database is away, people get keyword results, marked as such |
+| During an update, the new version replaced the chunks under the old version's pods | Each version has its own table |
+| Someone removed from a group kept its pages until a restart | Gone within seconds |
+| `Sam@example.com` in the access file could read nothing, because sign-in names arrive in lower case | Case is ignored |
+| `sam: all-staff` without brackets was read as nine groups named a, l, l... | Refused at start-up, with the reason |
+| The service kept every question's vector in memory for ever | It keeps the last 256 |
+
+The database changes have tests that need a real PostgreSQL. They run in CI, and **have not run yet**:
+this version has not been pushed. On my computer the same faults were tested with a stand-in
+database.
 
 ## Access groups
 

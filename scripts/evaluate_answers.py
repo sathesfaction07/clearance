@@ -36,6 +36,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from clearance.agent import check_citations  # noqa: E402
 from clearance.chunking import chunk_all  # noqa: E402
 from clearance.corpus import Access, load  # noqa: E402
 from clearance.dense import Vectors, gemma_embedder  # noqa: E402
@@ -137,7 +138,15 @@ async def run(args) -> int:
     gap = 60 / args.rpm if args.rpm else 0
     for n, item in enumerate(todo, 1):
         started = time.perf_counter()
-        a = await ask(agent, item["question"], item["user"])
+        for attempt in range(4):  # a request that never answers must not hold up the run
+            try:
+                a = await asyncio.wait_for(ask(agent, item["question"], item["user"]), 90)
+                break
+            except TimeoutError:
+                print(f"no answer in 90 s to {item['id']}, attempt {attempt + 1}", flush=True)
+        else:
+            print(f"stopped at [{n}/{len(todo)}]: no answer (run again to resume)")
+            return 3
         if a.error and OUTAGE.search(a.error):
             print(f"stopped at [{n}/{len(todo)}]: {a.error[:200]} (run again to resume)")
             return 3
@@ -151,7 +160,7 @@ async def run(args) -> int:
         with out.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(record) + "\n")
         tag = "REFUSED" if a.refused else "answered"
-        print(f"[{n}/{len(todo)}] {item['kind']:<10} {tag:<8} {item['id']}")
+        print(f"[{n}/{len(todo)}] {item['kind']:<10} {tag:<8} {item['id']}", flush=True)
         if gap:
             await asyncio.sleep(max(0.0, gap - (time.perf_counter() - started)))
     return 0
@@ -217,7 +226,9 @@ def judge(args) -> int:
     print(f"{len(todo)} verdicts to get ({len(have)} already in {out})")
     for n, (kind, a, text) in enumerate(todo, 1):
         passages = "\n\n".join(
-            f"[{cid}] {by_id[cid].text[:1500]}" for cid in a["retrieved"] if cid in by_id
+            f"[{cid}] {by_id[cid].text[: args.passage_chars]}"
+            for cid in a["retrieved"]
+            if cid in by_id
         )
         prompt = judge_prompt(a["question"], page_text(docs, a["source"]), passages, text)
         try:
@@ -238,7 +249,7 @@ def judge(args) -> int:
                 )
                 + "\n"
             )
-        print(f"[{n}/{len(todo)}] {kind:<16} correct={v.correct} grounded={v.grounded}")
+        print(f"[{n}/{len(todo)}] {kind:<16} correct={v.correct} grounded={v.grounded}", flush=True)
     return 0
 
 
@@ -261,6 +272,8 @@ def pct(k, n):
 def report(args) -> int:
     access, _, chunks = corpus()
     answers = [json.loads(x) for x in Path(args.answers).read_text("utf-8").splitlines() if x]
+    for a in answers:  # counted again: before December 2026 some citations were not recognised
+        _, a["citations"], a["removed_citations"] = check_citations(a["text"], a["retrieved"])
     verdicts = {}
     if Path(args.judged).exists():
         for x in Path(args.judged).read_text("utf-8").splitlines():
@@ -434,6 +447,7 @@ def main() -> int:
     j.add_argument("--answers", default="runs/answers.jsonl")
     j.add_argument("--out", default="runs/judged.jsonl")
     j.add_argument("--resume", action="store_true")
+    j.add_argument("--passage-chars", type=int, default=6000, help="1500 for older runs")
     j.add_argument(
         "--no-controls",
         dest="controls",
