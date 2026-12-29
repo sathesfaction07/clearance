@@ -18,6 +18,41 @@ told a support engineer about a confidential legal settlement, and the launch wa
 - **Why a forward deployed engineer:** the right fix depends on who may read what in this company, and on
   measuring each option on its own documents.
 
+## See it work
+
+The same questions, asked by people who may and may not read the answer.
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/demo/demo-dark-narrow.svg">
+  <source media="(max-width: 600px)" srcset="docs/demo/demo-light-narrow.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/demo-dark-wide.svg">
+  <img src="docs/demo/demo-light-wide.svg" width="860" alt="Clearance demo: an assistant that only finds what you are allowed to read. The same scenes are written out below.">
+</picture>
+
+<details>
+<summary>Read the demo as text</summary>
+
+**1. Two people, one question.** Omar and Sam both want to know: What are our payment terms for suppliers?
+
+- *Omar, who works in finance:* May read the finance pages. “Payment terms are net sixty (60) days from the date of receipt of an invoice.” **✓ Answered, with the page it came from.**
+- *Sam, who doesn’t:* May not. “I couldn’t find that in the handbook pages you can access.” **✓ Nothing given away.**
+
+**2. What the search finds.** Sam searches: How long do we keep personnel files for team members?
+
+- *Search with no access check:* 5 results. All 5 are from pages Sam may not open. **✗ The AI would be reading secrets to Sam.**
+- *With Clearance:* Checks who is asking before it searches. 0 secret results. Only pages every employee may read. **✓ What Sam can’t open might as well not exist.**
+
+**3. No clues left behind.** Sam searches: Is there free coaching to help me with budgeting and money questions?
+
+- *Hide secrets after searching:* Finds 5, then removes 2 secret ones. 3 results. **✗ Fewer answers, and the gap hints that something is hidden.**
+- *With Clearance:* Never looks at the secret ones. 5 results. **✓ A full list, and no hint.**
+
+Searches that came back with results missing: 116 of 198 (Hide secrets after searching), 0 of 198 (With Clearance). Answers were right for 30 of 33 questions in the handbook’s own words, but 21 of 33 when people used theirs.
+
+The two answers are from the saved test run (`runs/answers-v2.jsonl`), shortened. The searches run on real public handbook pages: [run them yourself](docs/demo/run.py). The people and their access are invented.
+
+</details>
+
 ## For engineers
 
 An enterprise handbook assistant that only ever retrieves what the person asking is allowed
