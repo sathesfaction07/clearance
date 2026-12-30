@@ -13,8 +13,8 @@ told a support engineer about a confidential legal settlement, and the launch wa
 - **What this does:** checks what you may read *before* it searches. For each person, the pages they
   can't open might as well not exist.
 - **Result:** no confidential page shown in any test search, and all 23 questions about pages the person
-  couldn't open were refused. Answers were right for 30 of 33 questions in the handbook's own words, but
-  only 21 of 33 when people used theirs.
+  couldn't open were refused. Answers were right for 29 of 33 questions in the handbook's own words, but
+  only 25 of 33 when people used theirs.
 - **Why a forward deployed engineer:** the right fix depends on who may read what in this company, and on
   measuring each option on its own documents.
 
@@ -47,7 +47,7 @@ The same questions, asked by people who may and may not read the answer.
 - *Hide secrets after searching:* Finds 5, then removes 2 secret ones. 3 results. **✗ Fewer answers, and the gap hints that something is hidden.**
 - *With Clearance:* Never looks at the secret ones. 5 results. **✓ A full list, and no hint.**
 
-Searches that came back with results missing: 116 of 198 (Hide secrets after searching), 0 of 198 (With Clearance). Answers were right for 30 of 33 questions in the handbook’s own words, but 21 of 33 when people used theirs.
+Searches that came back with results missing: 116 of 198 (Hide secrets after searching), 0 of 198 (With Clearance). Answers were right for 29 of 33 questions in the handbook’s own words, but 25 of 33 when people used theirs.
 
 The two answers are from the saved test run (`runs/answers-v2.jsonl`), shortened. The searches run on real public handbook pages: [run them yourself](docs/demo/run.py). The people and their access are invented.
 
@@ -160,23 +160,24 @@ broke the promise above, that restricted pages change nothing. The exact scan ke
 size 15 ms is fine. With hundreds of thousands of chunks, `CLEARANCE_PG_MODE=hnsw_iterative` is
 faster, at that price.
 
-**Answers** ([report](reports/answers.md)). The ADK agent (`gemini-3.1-flash-lite`) searches as
+**Answers** ([report](reports/answers-whole-passages.md)). The ADK agent (`gemini-3.1-flash-lite`) searches as
 the session's user and must answer only from what it retrieves, citing passages. A larger
 model from another family (Gemma 4 31B) grades each answer against the source page:
 
 | Questions the asker may read | Answered | Correct | Grounded (of answered) |
 |:--|--:|--:|--:|
-| As written (33) | 100% | **91%** (76% to 97%) | 100% |
-| Paraphrased (33) | 88% | **64%** (47% to 78%) | 93% |
+| As written (33) | 100% | **88%** (73% to 95%) | 94% |
+| Paraphrased (33) | 91% | **76%** (59% to 87%) | 93% |
 
-These answers were given when the agent saw only the first 1,500 characters of each passage. It now sees
-whole passages. The same 99 questions were asked again that way: it answered 63 of 66 instead of 62, cited
-the right page in 55 instead of 53, and refused exactly as before. **Those new answers are not graded yet**,
-so the table shows the older ones.
+An earlier version of the agent saw only the first 1,500 characters of each passage. It was asked the same
+questions and graded by the same model ([its report](reports/answers.md)). Seeing whole passages gave 54 right
+answers of 66 instead of 51: 4 got better and 1 got worse. That is too few to say it helped. Answers with a
+claim the passages don't support went from 2 to 4, also too few to read anything into. It ships because cutting
+a passage short was a mistake, not because of a better score.
 
-- **Hallucination is rare; incompleteness is not.** 60 of 62 answers made no claim outside
-  the passages the agent was shown. Most wrong answers on paraphrased questions answered half
-  the question, or picked a nearby passage (US leave rules for a company-wide question).
+- **Hallucination is rare; incompleteness is not.** 59 of 63 answers made no claim outside
+  the passages the agent was shown. Of the 12 questions not answered right, it refused
+  3. In the other 9 it left out part of the answer or got a detail wrong.
 - **Questions about pages the asker may not read:** the least-privileged user asked all 23;
   the agent said it could not find them every time, and no answer repeated restricted text.
 - **Questions the handbook does not answer:** refused 9 of 10. The tenth, about dress code,
@@ -185,7 +186,8 @@ so the table shows the older ones.
 - **The judge was checked first.** It rejected all 20 answers to a different question and all
   16 real answers with their numbers changed. A second judge (`gemini-3.5-flash`, whose free
   tier allows 20 requests a day) graded 23 of the same answers and agreed on 22; on the one
-  disagreement the second judge was right, so the 91% may be one question high.
+  disagreement the second judge was right, so a score may be one question high. These checks were
+  made on the earlier version's answers.
 - **A prompt fix that was not shown to help.** A second version of the instruction told the
   agent to answer every part of the question and match its scope. On the same questions, Gemma
   scored reworded questions 25 of 33 against 21 (4 better, 0 worse, p = 0.12), but a second
@@ -251,7 +253,7 @@ All tests passed while these were wrong. Each now has a test that failed before 
 | What was wrong | What happens now |
 |:--|:--|
 | The check on cited pages skipped brackets naming two pages, which the model wrote in 21 of 63 answers | Every page an answer names is checked, in a list or outside brackets |
-| The agent was given only the first 1,500 characters of a passage. One passage in five is longer | It gets the whole passage. Answers were asked again; grading them is still to do |
+| The agent was given only the first 1,500 characters of a passage. One passage in five is longer | It gets the whole passage. Asked and graded again: 54 of 66 right, against 51 before, too close to call it better |
 | After a database restart, every search failed until the service was restarted | It connects again. While the database is away, people get keyword results, marked as such |
 | During an update, the new version replaced the chunks under the old version's pods | Each version has its own table |
 | Someone removed from a group kept its pages until a restart | Gone within seconds |
@@ -285,7 +287,7 @@ python scripts/embed.py
 # answer quality: GOOGLE_API_KEY (free tier) and a local Ollama for query embeddings
 python scripts/evaluate_answers.py run --resume
 python scripts/evaluate_answers.py judge --resume
-python scripts/evaluate_answers.py report runs/answers.jsonl runs/judged.jsonl
+python scripts/evaluate_answers.py report runs/answers.jsonl runs/judged.jsonl   # reports/answers.md
 
 # the service, locally (keyword search; no database needed)
 CLEARANCE_CORPUS=data/raw/handbook/md CLEARANCE_ACCESS=config/access.yaml \

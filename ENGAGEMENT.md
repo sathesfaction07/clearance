@@ -79,7 +79,7 @@ to the teams that own restricted documents."
 | Semantic search handles employees' own wording | **Measured:** on the same 33 questions reworded, the right page is in the top 5 for 88% with semantic search, 79% hybrid, 36% keyword (semantic vs keyword: 18 wins to 1, p < 0.001) | `python scripts/evaluate_semantic.py` (CI: handbook job) |
 | Filtering inside pgvector does not starve users | **Measured on pgvector 0.8:** Postgres's own plan cuts 111 of 396 searches short, a forced HNSW scan 156; the iterative scan 0, at 1.8 ms median, and the shipped exact scan 0, at 15 ms. No mode returns a restricted chunk | same, against pgvector 0.8 in CI |
 | The service checks IAP's signature, not a header | **Measured:** genuine tokens accepted; tokens for another backend, another issuer, expired, future-dated, signed by another key, unsigned or HMAC-forged are all refused; a plain identity header is ignored in IAP mode. Tokens are signed with a test key in IAP's format, and IAP's real published keys parse | `pytest tests/test_identity.py` |
-| Answers are right and grounded | **Measured:** of 66 questions the asker may read, 91% correct as written and 64% paraphrased; 60 of 62 answers grounded in the passages shown; 0 citations of unseen passages. Graded on answers from before the agent was given whole passages | `python scripts/evaluate_answers.py report ...` ([report](reports/answers.md)) |
+| Answers are right and grounded | **Measured:** of 66 questions the asker may read, 88% correct as written and 76% paraphrased; 59 of 63 answers grounded in the passages shown; 0 citations of unseen passages | `python scripts/evaluate_answers.py report ...` ([report](reports/answers-whole-passages.md)) |
 | The agent says nothing about pages the asker cannot read | **Measured:** 23 of 23 refused, no answer repeated restricted text (any 8-word run) | same |
 | The deployed service enforces the same rules | **Measured in CI:** 28,908 to 36,828 searches per run over HTTP inside the cluster from 8 concurrent clients (66 questions as 6 users, repeated for 90 seconds), all answered by semantic search from the in-cluster pgvector, at 318 to 406 a second (15 to 20 ms median, 48 to 60 ms at the 95th percentile, over the last two runs, with the iterative scan shipped before); 0 restricted results returned; a request without identity refused (401); an unknown user given nothing | CI: kubernetes job, `k8s/tests/probe-job.yaml` |
 | Only the gateway can reach the service, and only the service the database | **Measured in CI:** a pod in the same namespace without the gateway label resolves both names, and both connections are refused by the network policies | CI: kubernetes job, `k8s/tests/outsider.yaml` |
@@ -100,8 +100,8 @@ to the teams that own restricted documents."
 - **The judge.** Correctness and grounding are graded by a larger model. It caught 36 of 36
   known-wrong answers and agreed with a second judge on 22 of 23, but it has not been checked
   against human graders at scale; the people team's weekly sample in phase 2 does that.
-- **Complete answers to reworded questions.** 64% correct is the number to improve: most
-  misses answered half of a two-part question. A prompt change telling the agent to answer
+- **Complete answers to reworded questions.** 76% correct is the number to improve. Of the
+  8 misses, 3 were refusals, 3 left out part of the answer and 2 got a detail wrong. A prompt change telling the agent to answer
   every part was measured on the same questions and not shown to help: one judge saw 4 better
   and 0 worse (p = 0.12), the other 2 and 2 ([report](reports/agent-v2.md)). The next attempt
   needs graders who know the handbook, since the two automated judges disagree by as much as

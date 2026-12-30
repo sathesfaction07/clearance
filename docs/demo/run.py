@@ -23,8 +23,10 @@ if __name__ == "__main__":
     out = {}
     for question in load_questions(ROOT / "data" / "questions.yaml"):
         out[question.q] = {
-            where: [[hit.chunk.path, hit.chunk.group] for hit in index.search(
-                question.q, groups, k=5, filter=where)]
+            where: [
+                [hit.chunk.path, hit.chunk.group]
+                for hit in index.search(question.q, groups, k=5, filter=where)
+            ]
             for where in ("none", "after", "before")
         }
     print(json.dumps(out, indent=1))

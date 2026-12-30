@@ -288,7 +288,7 @@ def report(args) -> int:
         f"Agent: ADK, `{model}`, semantic retrieval (EmbeddingGemma vectors; keyword as the "
         f"fallback; permissions applied inside both). Judge: `{judge_model}`. Every rate has a 95% "
         "Wilson interval. Regenerate with `python scripts/evaluate_answers.py report "
-        "runs/answers.jsonl runs/judged.jsonl`.",
+        f"{Path(args.answers).as_posix()} {Path(args.judged).as_posix()}`.",
         "",
         "## Questions the asker may read",
         "",
@@ -455,8 +455,8 @@ def main() -> int:
         help="skip the known-wrong answers (when this judge was already checked)",
     )
     c = sub.add_parser("compare", help="paired comparison of two agent versions")
-    c.add_argument("before", nargs=2, metavar=("ANSWERS", "JUDGED"))
-    c.add_argument("after", nargs=2, metavar=("ANSWERS", "JUDGED"))
+    c.add_argument("before", nargs=2, help="its answers file, then its judged file")
+    c.add_argument("after", nargs=2, help="its answers file, then its judged file")
     s = sub.add_parser("report")
     s.add_argument("answers")
     s.add_argument("judged")
