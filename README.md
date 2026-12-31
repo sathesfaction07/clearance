@@ -261,8 +261,8 @@ All tests passed while these were wrong. Each now has a test that failed before 
 | `sam: all-staff` without brackets was read as nine groups named a, l, l... | Refused at start-up, with the reason |
 | The service kept every question's vector in memory for ever | It keeps the last 256 |
 
-The database changes have tests that need a real PostgreSQL. They run in CI, and **have not run yet**:
-this version has not been pushed. On my computer the same faults were tested with a stand-in
+The database changes have tests that need a real PostgreSQL. They run in CI on every push, and first
+passed there on 30 December 2026. On my computer the same faults were tested with a stand-in
 database.
 
 ## Access groups
